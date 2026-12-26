@@ -104,7 +104,13 @@ def split_row(line):
             current += line[i]
             i += 1
     cells.append(current)
-    return [c.strip() for c in cells if c.strip() != ""] if len(cells) > 1 else [current.strip()]
+    # клетки от черты в начале строки и от черты в конце — лишние; пустые клетки внутри строки остаются
+    # на месте, иначе поедут столбцы таблицы (главы приходят без первой черты, таблицы кадров — с ней)
+    if len(cells) > 1 and line.rstrip().endswith("|"):
+        cells = cells[:-1]
+    if len(cells) > 1 and line.lstrip().startswith("|"):
+        cells = cells[1:]
+    return [c.strip() for c in cells]
 
 
 SPEC = re.compile(r"b(\d+)\[(\d+)(?:\.\.(\d+))?\]")
@@ -210,7 +216,8 @@ def markdown(text):
             i += 2
             body = []
             while i < len(lines) and re.match(r"^\|", lines[i]):
-                body.append(split_row(lines[i][1:]))
+                row = split_row(lines[i][1:])
+                body.append((row + [""] * len(head))[:len(head)])   # строка короче или длиннее шапки — по шапке
                 i += 1
             out.append('<table class="table table-condensed table-bordered"><thead><tr>%s</tr></thead><tbody>%s</tbody></table>' % (
                 "".join("<th>%s</th>" % inline(c) for c in head),
