@@ -229,7 +229,7 @@ def markdown(text):
                 item = re.match(r"^\s*(?:[-*+]|\d+\.)\s+(.*)$", lines[i]).group(1)
                 i += 1
                 while i < len(lines) and lines[i][:1] in (" ", "\t") and lines[i].strip() \
-                        and not is_list_item(lines[i]) and not re.match(r"^\s*(#|>|||```)", lines[i]):
+                        and not is_list_item(lines[i]) and not re.match(r"^\s*(#|>|```)", lines[i]):
                     item += " " + lines[i].strip()             # продолжение пункта с отступом
                     i += 1
                 items.append(inline(item))
@@ -315,6 +315,11 @@ def diagram(dlc, data, fields):
     return '<div class="structure clearfix" style="padding-bottom:%dpx">%s</div>' % ((deepest + 1) * LINE, "".join(chunks))
 
 
+def plural(n, one, few, many):
+    """Окончание русского счётчика: 1 функция, 2 функции, 5 функций, 21 функция, 11 функций."""
+    return many if n % 100 in (11, 12, 13, 14) else {1: one, 2: few, 3: few, 4: few}.get(n % 10, many)
+
+
 def auto_fields(rx):
     """Поля кадра без ручного описания: по одному на сигнал из битовой карты прошивки, буквами по порядку алфавита."""
     alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZ"
@@ -324,10 +329,9 @@ def auto_fields(rx):
         spans = [tuple(sp) for sp in s["spans"]]
         width = sum(hi - lo + 1 for _, lo, hi in spans)
         letter = alphabet[n % 26] * (1 + n // 26)
-        n = len(s["users"])
-        readers = ("читателей не найдено" if not n else "читает %d функция" % n if n == 1 else
-                   "читают %d функции" % n if n < 5 else "читают %d функций" % n)
-        info = ["`0x%s` · u%d · %s" % (s["addr"], s["width"], readers)]
+        count = s["readers"]
+        readers = "читателей не найдено" if not count else "читает %d %s" % (count, plural(count, "функция", "функции", "функций"))
+        info = ["u%d · %s" % (s["width"], readers)]
         if s["note"]:
             info.append(s["note"])
         fields.append(dict(spans=spans, letters=letter * width, info=info))
@@ -376,35 +380,24 @@ def table_html(name, rows, caption=True):
 
 
 def mechanics_html(rx, tx):
-    """Подробности из прошивки: где хранится кадр, кто его обрабатывает и какие его биты куда попадают."""
+    """Подробности из прошивки: через сколько кадр считается пропавшим и какие его биты приборка копирует в какие поля
+    (битовая карта). Имена процедур прошивки и адреса в образе сюда не попадают — читателю нужна логика."""
     out = []
     if rx:
-        out.append("<p>Индекс в таблице приёма <code>%02X</code>, буфер кадра <code>%s</code>, длина %d, фильтр <code>%s</code>, "
-                   "обработчик <code>%s</code>, таймаут %d тиков (по таймауту <code>%s</code>).%s</p>" % (
-                       rx["idx"], esc(rx["buffer"] or "—"), rx["dlc"], esc(rx["filter"] or "—"), esc(rx["callback"] or "—"),
-                       rx["timeout_ticks"], esc(rx["timeout_handler"] or "—"),
+        out.append("<p>Индекс в таблице приёма <code>%02X</code>, длина %d, таймаут %d тиков по 50 мс (≈%.0f с): когда кадр перестаёт "
+                   "приходить, приборка через это время считает его пропавшим.%s</p>" % (
+                       rx["idx"], rx["dlc"], rx["timeout_ticks"], rx["timeout_ticks"] / 20.0,
                        (" Этот же слот принимают ещё: %s." % ", ".join(rx["also_ids"])) if rx.get("also_ids") else ""))
         if rx["signals"]:
-            out.append('<table class="table table-condensed table-bordered"><caption>Битовая карта: какие биты кадра копируются в какое поле памяти</caption>'
-                       '<thead><tr><th>Поле в ОЗУ</th><th>Шир.</th><th>Биты кадра</th><th>Копирует</th><th>Функции чтения</th><th>Кто читает</th><th>Примечание</th></tr></thead><tbody>%s</tbody></table>' % "".join(
-                           "<tr><td><code>0x%s</code></td><td>u%d</td><td><code>%s</code></td><td><code>%s</code></td><td>%s</td><td>%s</td><td>%s</td></tr>" % (
-                               s["addr"], s["width"], esc(describe_spans(s)), esc(s["copy"]),
-                               ", ".join("<code>%s</code>" % g for g in s["getters"]) or "—",
-                               ", ".join("<code>%s</code>" % u for u in s["users"]) or "—", inline(s["note"]))
+            out.append('<table class="table table-condensed table-bordered"><caption>Битовая карта: какие биты кадра приборка копирует в какое поле памяти</caption>'
+                       '<thead><tr><th>Шир.</th><th>Биты кадра</th><th>Примечание</th></tr></thead><tbody>%s</tbody></table>' % "".join(
+                           "<tr><td>u%d</td><td><code>%s</code></td><td>%s</td></tr>" % (
+                               s["width"], esc(describe_spans(s)), inline(s["note"]))
                            for s in rx["signals"]))
-        if rx["raw"]:
-            out.append('<table class="table table-condensed table-bordered"><caption>Чтение прямо из буфера кадра, минуя копирование</caption>'
-                       '<thead><tr><th>Функция</th><th>Биты кадра</th><th>Кто читает</th></tr></thead><tbody>%s</tbody></table>' % "".join(
-                           "<tr><td><code>%s</code></td><td><code>%s</code></td><td>%s</td></tr>" % (
-                               r["fn"], esc(describe_spans(r)), ", ".join("<code>%s</code>" % u for u in r["users"]) or "—")
-                           for r in rx["raw"]))
     if tx:
-        out.append("<p>Индекс в таблице передачи %s, слово таблицы <code>%s</code> (id &lt;&lt; 2 | флаги = %d), длина %d, "
-                   "буфер данных <code>%s</code>.</p>" % (
-                       ", ".join(str(i) for i in tx["idx"]), tx["word"], tx["flags"], tx["dlc"],
-                       "</code>, <code>".join(tx["buffers"]) or "заполняет драйвер ISO-TP"))
-        if tx["writers"]:
-            out.append("<p>Буфер заполняют: %s.</p>" % ", ".join("<code>%s</code>" % w for w in tx["writers"]))
+        n = tx["writers"]
+        out.append("<p>Индекс в таблице передачи %s, длина %d; кадр собирают %d %s прошивки.</p>" % (
+                       ", ".join(str(i) for i in tx["idx"]), tx["dlc"], n, plural(n, "процедура", "процедуры", "процедур")))
     if not out:
         return ""
     return '<details><summary>Подробности из прошивки</summary>%s</details>' % "".join(out)
@@ -483,7 +476,7 @@ def legend_html(legend):
             'пробелом; в тексте биты записываются как <code>b3[4..7]</code> — биты 4…7 байта 3, где бит 0 младший, то есть ровно '
             'то, что уходит в кадр. Буквами показаны поля, под ними на пунктирной линии — подпись. Слово «предположительно» '
             'означает, что смысл поля — чтение кода потребителей, не проверенное на приборе. «Сверено» — подтверждено логом '
-            'шины или дизассемблером. Проценты в оглавлении — доля понятого, на глаз автора описания.</p></div>' % (donors, nodes))
+            'шины или кодом прошивки. Проценты в оглавлении — доля понятого, на глаз автора описания.</p></div>' % (donors, nodes))
 
 
 CSS = """
