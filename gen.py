@@ -130,7 +130,7 @@ def parse_hex(text):
 
 
 def parse_legend(path):
-    legend, section = dict(доноры=[], узлы=[]), None
+    legend, section = dict(доноры=[], узлы=[], **{"узлы-авто": []}), None
     for raw in read_lines(path) if os.path.exists(path) else []:
         if not raw.strip() or raw.startswith("#"):
             continue
@@ -140,8 +140,8 @@ def parse_legend(path):
         cells = [c.strip() for c in raw.strip().split("|")]
         if section == "доноры" and len(cells) >= 2:
             legend["доноры"].append(dict(key=cells[0], name=cells[1], note=cells[2] if len(cells) > 2 else ""))
-        elif section == "узлы" and len(cells) >= 2:
-            legend["узлы"].append(dict(key=cells[0], name=cells[1], color=cells[2], text=cells[3] if len(cells) > 3 else "white"))
+        elif section in ("узлы", "узлы-авто") and len(cells) >= 2:
+            legend[section].append(dict(key=cells[0], name=cells[1], color=cells[2], text=cells[3] if len(cells) > 3 else "white"))
     return legend
 
 
@@ -403,7 +403,7 @@ def mechanics_html(rx, tx):
     return '<details><summary>Подробности из прошивки</summary>%s</details>' % "".join(out)
 
 
-def frame_html(frame, rx, tx, legend):
+def frame_html(frame, rx, tx, legend, bus="MM-CAN", anchor=""):
     meta = frame["meta"]
     receiving = rx is not None
     source = meta.get("источник", "") if receiving else "ipc"
@@ -418,8 +418,8 @@ def frame_html(frame, rx, tx, legend):
         fields = auto_fields(rx)
     fields.sort(key=lambda f: min(positions(f)))        # слева направо: так раскладывается лесенка подписей
 
-    parts = ['<div class="message" id="%s">' % meta["id"]]
-    parts.append('<div class="network">Шина: MM-CAN · приборка %s</div>' % ("принимает" if receiving else "передаёт"))
+    parts = ['<div class="message" id="%s%s">' % (anchor, meta["id"])]
+    parts.append('<div class="network">Шина: %s · приборка %s</div>' % (bus, "принимает" if receiving else "передаёт"))
     parts.append('<div class="source">Источник: %s %s</div>' % (node_badge(source, legend), donor_badges(frame, legend)))
     parts.append('<div class="dest">Получатель: %s</div>' % node_badge(dest, legend))
     parts.append('<div class="description"><p>%s</p>%s</div>' % (
@@ -442,7 +442,7 @@ def frame_html(frame, rx, tx, legend):
     return "".join(parts), entry
 
 
-def index_html(entries):
+def index_html(entries, anchor=""):
     """Индекс ID: по 16 в строке, строки — только те, где есть описанные кадры; описанные раскрашены по источнику."""
     known = {int(e["id"], 16): e for e in entries}
     rows = []
@@ -450,33 +450,36 @@ def index_html(entries):
         cells = []
         for n in range(base * 16, base * 16 + 16):
             if n in known:
-                cells.append('<td class="color-%s"><a href="#%03X">%03X</a></td>' % (known[n]["source"], n, n))
+                cells.append('<td class="color-%s"><a href="#%s%03X">%03X</a></td>' % (known[n]["source"], anchor, n, n))
             else:
                 cells.append("<td>%03X</td>" % n)
         rows.append("<tr>%s</tr>" % "".join(cells))
-    return '<table class="table table-hover table-condensed" id="index"><caption>Индекс ID</caption><tbody>%s</tbody></table>' % "".join(rows)
+    return '<table class="table table-hover table-condensed" id="index%s"><caption>Индекс ID</caption><tbody>%s</tbody></table>' % (
+        "-" + anchor.rstrip("-") if anchor else "", "".join(rows))
 
 
-def toc_html(entries, legend):
+def toc_html(entries, legend, anchor=""):
     rows = []
     for e in sorted(entries, key=lambda e: int(e["id"], 16)):
-        rows.append('<tr><td><a href="#%s">%s</a></td><td>%s</td><td>%s</td><td>%s</td><td>%s %s</td><td>%s</td><td class="%s">%s%%</td></tr>' % (
-            e["id"], e["id"], e["dlc"], esc(e["data"]), esc(e["period"]),
+        rows.append('<tr><td><a href="#%s%s">%s</a></td><td>%s</td><td>%s</td><td>%s</td><td>%s %s</td><td>%s</td><td class="%s">%s%%</td></tr>' % (
+            anchor, e["id"], e["id"], e["dlc"], esc(e["data"]), esc(e["period"]),
             node_badge(e["source"], legend), e["donors"], inline(e["title"]), status_class(e["status"]), esc(e["status"])))
-    return ('<table class="table table-hover" id="toc"><caption>Оглавление</caption><thead><tr><th>ID</th><th>Длина</th><th>Данные</th>'
-            '<th>Период</th><th>Источник</th><th>Назначение</th><th>Статус</th></tr></thead><tbody>%s</tbody></table>' % "".join(rows))
+    return ('<table class="table table-hover" id="toc%s"><caption>Оглавление</caption><thead><tr><th>ID</th><th>Длина</th><th>Данные</th>'
+            '<th>Период</th><th>Источник</th><th>Назначение</th><th>Статус</th></tr></thead><tbody>%s</tbody></table>' % (
+                "-" + anchor.rstrip("-") if anchor else "", "".join(rows)))
 
 
-def legend_html(legend):
+def legend_html(legend, nodes_key="узлы", title="Легенда"):
+    nodes = "".join('<span class="color-%s">%s</span>' % (n["key"], esc(n["name"])) for n in legend[nodes_key])
     donors = "".join('<li><span class="label label-info">%s</span> — %s</li>' % (
         esc(d["name"]), esc(d["note"])) for d in legend["доноры"])
-    nodes = "".join('<span class="color-%s">%s</span>' % (n["key"], esc(n["name"])) for n in legend["узлы"])
-    return ('<div class="well" id="legend"><h3>Легенда</h3><h4>Откуда данные</h4><ul>%s</ul><h4>Узлы шины</h4><p>%s</p>'
+    return ('<div class="well" id="legend%s"><h3>%s</h3><h4>Откуда данных</h4><ul>%s</ul><h4>Узлы шины</h4><p>%s</p>'
             '<h4>Как читать</h4><p>Биты в схемах идут слева направо от старшего к младшему внутри каждого байта, байты разделены '
             'пробелом; в тексте биты записываются как <code>b3[4..7]</code> — биты 4…7 байта 3, где бит 0 младший, то есть ровно '
             'то, что уходит в кадр. Буквами показаны поля, под ними на пунктирной линии — подпись. Слово «предположительно» '
             'означает, что смысл поля — чтение кода потребителей, не проверенное на приборе. «Сверено» — подтверждено логом '
-            'шины или кодом прошивки. Проценты в оглавлении — доля понятого, на глаз автора описания.</p></div>' % (donors, nodes))
+            'шины или кодом прошивки. Проценты в оглавлении — доля понятого, на глаз автора описания.</p></div>' % (
+                "-car" if nodes_key == "узлы-авто" else "", title, donors, nodes))
 
 
 CSS = """
@@ -487,6 +490,7 @@ CSS = """
 .message .bits .info code { background: none; color: inherit; font-size: inherit; padding: 0; }
 .message .bits:hover { font-weight: bold; }
 .message .bits:hover .info { border-left-style: solid; border-bottom-style: solid; }
+.well span[class*="color-"] { padding: 2px 7px; margin: 0 4px 4px 0; display: inline-block; }
 #index a { color: inherit; text-decoration: none; }
 #index a:hover { text-decoration: underline; }
 .chapter { margin-bottom: 60px; }
@@ -499,31 +503,46 @@ details[open] summary { margin-bottom: 10px; }
 
 def css(legend):
     offsets = "".join(".offset-%d { padding-top: %dpx; }\n" % (n, n * LINE) for n in range(0, 60))
-    colors = "".join(".color-%s { background: %s; color: %s; }\n" % (n["key"], n["color"], n["text"]) for n in legend["узлы"])
+    colors = "".join(".color-%s { background: %s; color: %s; }\n" % (n["key"], n["color"], n["text"])
+                     for n in legend["узлы"] + legend["узлы-авто"])
     return CSS + offsets + colors
+
+
+def load_bus(folder):
+    """Механика одной шины: mechanics.json (таблицы приёма и передачи прошивки) и описания кадров <ID>.txt."""
+    with open(os.path.join(folder, "mechanics.json"), encoding="utf-8") as f:
+        mechanics = json.load(f)
+    described = {}
+    for name in sorted(os.listdir(folder)):
+        if name.endswith(".txt"):
+            frame = parse_frame(os.path.join(folder, name))
+            described[frame["meta"]["id"]] = frame
+    mechanics["described"] = described
+    return mechanics
 
 
 def main():
     src = sys.argv[1] if len(sys.argv) > 1 else "src"
     out_path = sys.argv[2] if len(sys.argv) > 2 else "index.html"
     legend = parse_legend(os.path.join(src, "legend.txt"))
-    with open(os.path.join(src, "mmcan", "mechanics.json"), encoding="utf-8") as f:
-        mechanics = json.load(f)
+    mechanics = load_bus(os.path.join(src, "mmcan"))
     rx, tx = mechanics["rx"], mechanics["tx"]
 
-    described = {}
-    folder = os.path.join(src, "mmcan")
-    for name in sorted(os.listdir(folder)):
-        if name.endswith(".txt"):
-            frame = parse_frame(os.path.join(folder, name))
-            described[frame["meta"]["id"]] = frame
-
     entries, blocks = [], []
-    for fid in sorted(set(rx) | set(tx) | set(described), key=lambda x: int(x, 16)):
-        frame = described.get(fid) or dict(meta={"id": fid}, blocks={}, tables=[])
+    for fid in sorted(set(rx) | set(tx) | set(mechanics["described"]), key=lambda x: int(x, 16)):
+        frame = mechanics["described"].get(fid) or dict(meta={"id": fid}, blocks={}, tables=[])
         block, entry = frame_html(frame, rx.get(fid), tx.get(fid), legend)
         blocks.append(block)
         entries.append(entry)
+    # Шина автомобиля: та же механика (таблицы приёма и передачи прошивки, битовая карта) и свои описания кадров
+    car = load_bus(os.path.join(src, "mscan")) if os.path.isdir(os.path.join(src, "mscan")) else dict(rx={}, tx={}, described={})
+    car_legend = dict(legend, узлы=legend["узлы-авто"] or legend["узлы"])
+    car_entries, car_blocks = [], []
+    for fid in sorted(set(car["rx"]) | set(car["tx"]) | set(car["described"]), key=lambda x: int(x, 16)):
+        frame = car["described"].get(fid) or dict(meta={"id": fid}, blocks={}, tables=[])
+        block, entry = frame_html(frame, car["rx"].get(fid), car["tx"].get(fid), car_legend, bus="MS-CAN", anchor="ms-")
+        car_blocks.append(block)
+        car_entries.append(entry)
 
     chapter_files = sorted(f for f in os.listdir(os.path.join(src, "chapters")) if re.match(r"\d\d-.*\.md$", f))
     CHAPTERS.update(f[:2] for f in chapter_files)
@@ -580,6 +599,11 @@ def main():
 </div>
 <div class="tab-pane" id="carbus">
 %(second)s
+%(car_legend)s
+<div class="well well-sm"><b>Содержание:</b> <a href="#index-ms">индекс ID</a> · <a href="#toc-ms">оглавление</a></div>
+%(car_index)s
+%(car_toc)s
+%(car_frames)s
 </div>
 </div>
 <footer><p class="text-muted">Оформление — по образцу <a href="https://autowp.github.io/" target="_blank" rel="noopener">autowp.github.io</a> (PSA CAN).</p></footer>
@@ -588,10 +612,13 @@ def main():
 </html>
 """ % dict(bootstrap=BOOTSTRAP, css=css(legend), github=GITHUB,            legend=legend_html(legend), chapter_links="".join(' · <a href="#chapter-%s">%s</a>' % (n[:2], n[:2]) for n in chapter_files),
            index=index_html(entries), toc=toc_html(entries, legend), frames="".join(blocks), chapters="".join(chapters),
-           second=optional("second-tab.md"), intro=optional("intro.md", heading=False))
+           second=optional("second-tab.md"), intro=optional("intro.md", heading=False),
+           car_legend=legend_html(car_legend, "узлы-авто", "Легенда шины автомобиля"), car_index=index_html(car_entries, "ms-"),
+           car_toc=toc_html(car_entries, car_legend, "ms-"), car_frames="".join(car_blocks))
     with open(out_path, "w", encoding="utf-8") as f:
         f.write(page)
-    print("written %s: %d кадров (%d с описанием), %d глав" % (out_path, len(entries), len(described), len(chapters)))
+    print("written %s: MM-CAN %d кадров (%d с описанием), MS-CAN %d кадров (%d с описанием), %d глав" % (
+        out_path, len(entries), len(mechanics["described"]), len(car_entries), len(car["described"]), len(chapters)))
 
 
 if __name__ == "__main__":
