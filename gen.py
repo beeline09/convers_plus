@@ -198,12 +198,13 @@ def markdown(text):
             out.append("<pre>%s</pre>" % html.escape("\n".join(code)))
             i += 1
         elif re.match(r"^#{1,5}\s", line):
-            marks, heading = re.match(r"^(#{1,5})\s+(.*)$", line).groups()
+            # «### Заголовок {#якорь}» — заголовок с id, чтобы на него можно было ссылаться из текста главы
+            marks, heading, anchor = re.match(r"^(#{1,5})\s+(.*?)\s*(?:\{#([\w-]+)\})?\s*$", line).groups()
             if len(marks) == 1 and title is None:
                 title = heading.strip()
             else:
                 level = min(len(marks) + 1, 5)
-                out.append("<h%d>%s</h%d>" % (level, inline(heading.strip()), level))
+                out.append('<h%d%s>%s</h%d>' % (level, ' id="%s"' % anchor if anchor else "", inline(heading.strip()), level))
             i += 1
         elif line.startswith(">"):
             quote = []
