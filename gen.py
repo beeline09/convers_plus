@@ -11,6 +11,7 @@
   mmcan/mechanics.json  то, что извлечено из прошивки механически: таблицы приёма и передачи, битовая карта сигналов
   mmcan/*.txt           описания кадров — по файлу на кадр (формат описан в README.md)
   chapters/NN-*.md      главы: подробные разборы на Markdown
+  chapters/23-*.md      пошаговый протокол «что отправить, чтобы приборка сделала нужное» — отдельная вкладка
 
 Оформление — по образцу autowp.github.io: те же блоки (шапка, легенда, индекс ID, оглавление, кадры) и та же
 раскладка битовых схем: строка блоков моноширинного текста, подписи висят на пунктирных линиях под своими битами.
@@ -25,6 +26,8 @@ LINE = 20            # шаг подписей битовой схемы по в
 BOOTSTRAP = "https://maxcdn.bootstrapcdn.com/bootstrap/3.3.5"
 GITHUB = "https://github.com/beeline09/convers_plus"
 CHAPTERS = set()     # номера глав, на которые можно ссылаться из текста
+STEPS_CHAPTER = "23"     # файл главы с этим номером показывается не среди глав, а третьей вкладкой
+STEPS_PANE = "steps"     # id этой вкладки
 
 
 def esc(text):
@@ -152,6 +155,8 @@ def render_link(label, href):
         return '<a href="#toc">%s</a>' % label
     m = re.match(r"(\d\d)[^/]*\.md", href)                         # ссылка на другой документ — в главу
     if m:
+        if m.group(1) == STEPS_CHAPTER:
+            return '<a href="#%s">%s</a>' % (STEPS_PANE, label)
         return '<a href="#chapter-%s">%s</a>' % (m.group(1), label) if m.group(1) in CHAPTERS else label
     if re.match(r"https?://", href):
         return '<a href="%s" target="_blank" rel="noopener">%s</a>' % (html.escape(href, quote=True), label)
@@ -545,7 +550,10 @@ def main():
         car_blocks.append(block)
         car_entries.append(entry)
 
-    chapter_files = sorted(f for f in os.listdir(os.path.join(src, "chapters")) if re.match(r"\d\d-.*\.md$", f))
+    all_files = sorted(f for f in os.listdir(os.path.join(src, "chapters")) if re.match(r"\d\d-.*\.md$", f))
+    # Пошаговый протокол лежит среди глав, но показывается своей вкладкой: название — без номера главы
+    steps_file = [f for f in all_files if f[:2] == STEPS_CHAPTER]
+    chapter_files = [f for f in all_files if f[:2] != STEPS_CHAPTER]
     CHAPTERS.update(f[:2] for f in chapter_files)
     chapters = []
     for name in chapter_files:
@@ -553,6 +561,11 @@ def main():
         shown = title if title and title.startswith(name[:2]) else "%s. %s" % (name[:2], title or name)
         chapters.append('<div class="chapter" id="chapter-%s"><div class="page-header"><h2>%s</h2></div>%s</div>' % (
             name[:2], esc(shown), body))
+    steps = ""
+    if steps_file:
+        body, title = markdown(open(os.path.join(src, "chapters", steps_file[0]), encoding="utf-8").read())
+        title = re.sub(r"^%s\.\s*" % STEPS_CHAPTER, "", title or "")
+        steps = '<div class="page-header"><h2>%s</h2></div>%s' % (esc(title), body)
 
     def optional(name, heading=True):
         path = os.path.join(src, name)
@@ -586,6 +599,7 @@ def main():
 <ul class="nav nav-tabs">
 <li class="active"><a href="#mmcan" data-toggle="tab">Мультимедиа шина (MM-CAN)</a></li>
 <li><a href="#carbus" data-toggle="tab">Шина авто (MS-CAN, HS-CAN)</a></li>
+<li><a href="#steps" data-toggle="tab">Логика общения приборки с медиа (MM-CAN)</a></li>
 </ul>
 <div class="tab-content">
 <div class="tab-pane active" id="mmcan">
@@ -606,20 +620,39 @@ def main():
 %(car_toc)s
 %(car_frames)s
 </div>
+<div class="tab-pane" id="steps">
+%(steps)s
+</div>
 </div>
 <footer><p class="text-muted">Оформление — по образцу <a href="https://autowp.github.io/" target="_blank" rel="noopener">autowp.github.io</a> (PSA CAN).</p></footer>
 </div>
+<script>
+// Якорь может стоять в неоткрытой вкладке (ссылка из другой вкладки, закладка, обновление страницы):
+// открыть его вкладку и прокрутить к нему; в открытой вкладке браузер прокручивает сам
+function showTabOf(hash) {
+    if (!/^#[\\w-]+$/.test(hash || "")) return;
+    var target = document.getElementById(hash.slice(1));
+    if (!target) return;
+    var pane = $(target).closest(".tab-pane")[0];
+    if (pane && pane.classList.contains("active")) return;
+    if (pane) $('[href="#' + pane.id + '"]').tab("show");
+    target.scrollIntoView();
+}
+$(window).on("load hashchange", function () { showTabOf(location.hash); });
+$(document).on("click", "a[href^='#']", function () { showTabOf(this.getAttribute("href")); });
+</script>
 </body>
 </html>
 """ % dict(bootstrap=BOOTSTRAP, css=css(legend), github=GITHUB,            legend=legend_html(legend), chapter_links="".join(' · <a href="#chapter-%s">%s</a>' % (n[:2], n[:2]) for n in chapter_files),
-           index=index_html(entries), toc=toc_html(entries, legend), frames="".join(blocks), chapters="".join(chapters),
+           index=index_html(entries), toc=toc_html(entries, legend), frames="".join(blocks), chapters="".join(chapters), steps=steps,
            second=optional("second-tab.md"), intro=optional("intro.md", heading=False),
            car_legend=legend_html(car_legend, "узлы-авто", "Легенда шины автомобиля"), car_index=index_html(car_entries, "ms-"),
            car_toc=toc_html(car_entries, car_legend, "ms-"), car_frames="".join(car_blocks))
     with open(out_path, "w", encoding="utf-8") as f:
         f.write(page)
-    print("written %s: MM-CAN %d кадров (%d с описанием), MS-CAN %d кадров (%d с описанием), %d глав" % (
-        out_path, len(entries), len(mechanics["described"]), len(car_entries), len(car["described"]), len(chapters)))
+    print("written %s: MM-CAN %d кадров (%d с описанием), MS-CAN %d кадров (%d с описанием), %d глав, вкладка шагов %s" % (
+        out_path, len(entries), len(mechanics["described"]), len(car_entries), len(car["described"]), len(chapters),
+        "есть" if steps else "НЕТ (нет файла %s-*.md)" % STEPS_CHAPTER))
 
 
 if __name__ == "__main__":
